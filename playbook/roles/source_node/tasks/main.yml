@@ -1,0 +1,102 @@
+---
+- name: Create sysadmin user
+  user:
+    name: sysadmin
+    shell: /bin/bash
+    groups: sudo
+    append: yes
+    password: "{{ 'sysadmin' | password_hash('sha512') }}"
+
+- name: Create service and restricted users
+  user:
+    name: "{{ item.name }}"
+    system: "{{ item.system }}"
+    create_home: "{{ item.create_home }}"
+    shell: "{{ item.shell }}"
+  loop:
+    - { name: 'backup-d', system: true, create_home: false, shell: '/bin/false' }
+    - { name: 'automation_bot', system: true, create_home: true, shell: '/bin/false' }
+    - { name: 'auditor', system: false, create_home: true, shell: '/bin/bash' }
+
+- name: Set auditor password
+  user:
+    name: auditor
+    password: "{{ 'auditor' | password_hash('sha512') }}"
+
+- name: Add auditor to adm group
+  user:
+    name: auditor
+    groups: adm
+    append: yes
+
+- name: Create source directories
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: '/var/lib/sources/data', owner: 'root', group: 'root', mode: '0755' }
+    - { path: '/var/lib/sources/logs', owner: 'root', group: 'auditor', mode: '0750' }
+    - { path: '/etc/sources', owner: 'root', group: 'backup-d', mode: '0750' }
+    - { path: '/var/lib/sources/archives', owner: 'backup-d', group: 'backup-d', mode: '0700' }
+
+- name: Create empty source files
+  file:
+    path: "{{ item }}"
+    state: touch
+    mode: '0644'
+  loop:
+    - /var/lib/sources/data/sample.txt
+    - /var/lib/sources/logs/app.log
+    - /etc/sources/config.yaml
+
+- name: Configure sudoers permissions for backup-d
+  copy:
+    content: "backup-d ALL=(ALL) NOPASSWD: /usr/bin/tar, /usr/bin/zstd\n"
+    dest: /etc/sudoers.d/backup-d
+    mode: '0440'
+    validate: 'visudo -cf %s'
+
+- name: Setup SSH directory for automation_bot
+  file:
+    path: /home/automation_bot/.ssh
+    state: directory
+    owner: automation_bot
+    group: automation_bot
+    mode: '0700'
+
+- name: Generate SSH key for automation_bot if missing
+  user:
+    name: automation_bot
+    generate_ssh_key: yes
+    ssh_key_bits: 2048
+    ssh_key_file: .ssh/id_rsa
+
+- name: Deploy application heartbeat script
+  template:
+    src: app-source.sh.j2
+    dest: /usr/local/bin/app-source.sh
+    owner: automation_bot
+    group: automation_bot
+    mode: '0755'
+
+- name: Deploy systemd service for app-source
+  template:
+    src: app-source.service.j2
+    dest: /etc/systemd/system/app-source.service
+    mode: '0644'
+  notify: Reload systemd
+
+- name: Enable and start app-source service
+  systemd:
+    name: app-source.service
+    enabled: yes
+    state: started
+
+- name: Allow HTTP (port 80) in UFW
+  ufw:
+    rule: allow
+    port: '80'
+    proto: tcp

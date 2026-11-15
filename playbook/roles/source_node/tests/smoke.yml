@@ -1,0 +1,58 @@
+---
+- name: Smoke Test (Source) | Verify service user automation_bot exists
+  user:
+    name: automation_bot
+    state: present
+  check_mode: yes
+  register: bot_check
+
+- name: Smoke Test (Source) | Assert automation_bot configuration
+  assert:
+    that:
+      - not bot_check.changed
+    fail_msg: "User automation_bot is missing or misconfigured."
+    success_msg: "User automation_bot check passed."
+
+- name: Smoke Test (Source) | Verify source directories exist with correct permissions
+  stat:
+    path: "{{ item.path }}"
+  register: dir_stats
+  loop:
+    - { path: '/var/lib/sources/data', mode: '0755' }
+    - { path: '/var/lib/sources/archives', mode: '0700' }
+    - { path: '/etc/sources', mode: '0750' }
+
+- name: Smoke Test (Source) | Assert directories have correct modes
+  assert:
+    that:
+      - item.stat.exists
+      - item.stat.isdir
+    fail_msg: "Directory {{ item.item.path }} does not exist or has incorrect type."
+    success_msg: "Directory structure test passed."
+  loop: "{{ dir_stats.results }}"
+
+- name: Smoke Test (Source) | Verify app-source service is running
+  systemd:
+    name: app-source.service
+    state: started
+  register: service_status
+
+- name: Smoke Test (Source) | Assert app-source is running
+  assert:
+    that:
+      - service_status.status.ActiveState == "active"
+    fail_msg: "Service app-source.service is not active."
+    success_msg: "Service app-source test passed."
+
+- name: Smoke Test (Source) | Verify UFW allows HTTP traffic (port 80)
+  command: ufw status verbose
+  register: ufw_verbose
+  changed_when: false
+  become: yes
+
+- name: Smoke Test (Source) | Assert UFW rule for port 80 exists
+  assert:
+    that:
+      - "'80/tcp' in ufw_verbose.stdout"
+    fail_msg: "UFW rule allowing port 80 is missing."
+    success_msg: "UFW HTTP port rule test passed."

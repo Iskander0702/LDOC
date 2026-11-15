@@ -1,0 +1,50 @@
+---
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install common packages (sl, software-properties-common)
+  apt:
+    name:
+      - sl
+      - software-properties-common
+      - curl
+      - ufw
+    state: present
+
+- name: Add Neovim PPA
+  apt_repository:
+    repo: 'ppa:neovim-ppa/stable'
+    state: present
+
+- name: Install Neovim
+  apt:
+    name: neovim
+    state: present
+
+- name: Install snap package (hello-world)
+  snap:
+    name: hello-world
+    state: present
+
+- name: Configure UFW default policies
+  ufw:
+    state: enabled
+    policy: deny
+    direction: incoming
+
+- name: Allow outgoing traffic
+  ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Allow SSH from Mac host (192.168.64.1)
+  ufw:
+    rule: allow
+    from_ip: '192.168.64.1'
+    port: '22'
+    proto: tcp
+
+- name: Include smoke tests for common components
+  include_tasks: ../tests/smoke.yml

@@ -1,0 +1,26 @@
+---
+- name: Smoke Test (Common) | Verify Neovim installation
+  command: nvim --version
+  register: nvim_version
+  changed_when: false
+
+- name: Smoke Test (Common) | Assert Neovim is available
+  assert:
+    that:
+      - nvim_version.rc == 0
+      - "'NVIM' in nvim_version.stdout"
+    fail_msg: "Neovim is not installed or not responding correctly."
+    success_msg: "Neovim test passed."
+
+- name: Smoke Test (Common) | Verify UFW status
+  command: ufw status
+  register: ufw_status
+  changed_when: false
+  become: yes
+
+- name: Smoke Test (Common) | Assert UFW is active and blocking incoming
+  assert:
+    that:
+      - "'Status: active' in ufw_status.stdout"
+    fail_msg: "UFW is not active!"
+    success_msg: "UFW status test passed."

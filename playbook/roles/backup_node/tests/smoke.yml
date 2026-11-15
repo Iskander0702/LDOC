@@ -1,0 +1,41 @@
+---
+- name: Smoke Test (Backup) | Verify automation_bot user exists
+  user:
+    name: automation_bot
+    state: present
+  check_mode: yes
+  register: bot_check
+
+- name: Smoke Test (Backup) | Assert automation_bot configuration
+  assert:
+    that:
+      - not bot_check.changed
+    fail_msg: "User automation_bot is missing or misconfigured on backup node."
+    success_msg: "User automation_bot check passed."
+
+- name: Smoke Test (Backup) | Verify backup directories permissions
+  stat:
+    path: "/var/lib/backups/data"
+  register: backup_data_stat
+
+- name: Smoke Test (Backup) | Assert backup data directory mode is 0700
+  assert:
+    that:
+      - backup_data_stat.stat.exists
+      - backup_data_stat.stat.isdir
+      - backup_data_stat.stat.mode == '0700'
+    fail_msg: "Directory /var/lib/backups/data has incorrect permissions or is missing."
+    success_msg: "Backup directory permissions test passed."
+
+- name: Smoke Test (Backup) | Verify UFW allows SSH from source node
+  command: ufw status verbose
+  register: ufw_verbose
+  changed_when: false
+  become: yes
+
+- name: Smoke Test (Backup) | Assert UFW rule for source node exists
+  assert:
+    that:
+      - "'192.168.64.7' in ufw_verbose.stdout"
+    fail_msg: "UFW rule allowing traffic from source node (192.168.64.7) is missing."
+    success_msg: "UFW source-node firewall rule test passed."

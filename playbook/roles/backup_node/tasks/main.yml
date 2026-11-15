@@ -1,0 +1,77 @@
+---
+- name: Create sysadmin user on backup
+  user:
+    name: sysadmin
+    shell: /bin/bash
+    groups: sudo
+    append: yes
+    password: "{{ 'sysadmin' | password_hash('sha512') }}"
+
+- name: Create backup system users
+  user:
+    name: "{{ item.name }}"
+    system: "{{ item.system }}"
+    create_home: "{{ item.create_home }}"
+    shell: "{{ item.shell }}"
+  loop:
+    - { name: 'automation_bot', system: true, create_home: true, shell: '/bin/false' }
+    - { name: 'auditor', system: false, create_home: true, shell: '/bin/bash' }
+
+- name: Set auditor password on backup
+  user:
+    name: auditor
+    password: "{{ 'auditor' | password_hash('sha512') }}"
+
+- name: Add auditor to adm group on backup
+  user:
+    name: auditor
+    groups: adm
+    append: yes
+
+- name: Create backup directories
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: '/var/lib/backups/data', owner: 'automation_bot', group: 'automation_bot', mode: '0700' }
+    - { path: '/var/lib/backups/logs', owner: 'root', group: 'root', mode: '0755' }
+    - { path: '/etc/backups', owner: 'root', group: 'root', mode: '0755' }
+
+- name: Create empty backup files
+  file:
+    path: "{{ item }}"
+    state: touch
+    mode: '0644'
+  loop:
+    - /var/lib/backups/data/sample-backup.tar.zst
+    - /var/lib/backups/logs/backup.log
+    - /etc/backups/config.yaml
+
+- name: Setup SSH directory for automation_bot on backup
+  file:
+    path: /home/automation_bot/.ssh
+    state: directory
+    owner: automation_bot
+    group: automation_bot
+    mode: '0700'
+
+- name: Ensure authorized_keys exists for automation_bot
+  file:
+    path: /home/automation_bot/.ssh/authorized_keys
+    state: touch
+    owner: automation_bot
+    group: automation_bot
+    mode: '0600'
+
+- name: Allow SSH from source node (192.168.64.7) to backup node
+  ufw:
+    rule: allow
+    from_ip: '192.168.64.7'
+    port: '22'
+    proto: tcp
+
+- name: Include smoke tests for backup node
+  include_tasks: tests/smoke.yml
