@@ -48,9 +48,25 @@
     state: touch
     mode: '0644'
   loop:
-    - /var/lib/sources/data/sample.txt
     - /var/lib/sources/logs/app.log
-    - /etc/sources/config.yaml
+    - /etc/sources/backup.conf
+
+- name: Write Hello world to sample.txt
+  copy:
+    content: "Hello world\n"
+    dest: /var/lib/sources/data/sample.txt
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy /etc/sources/backup.conf
+  template:
+    src: backup.conf.j2
+    dest: /etc/sources/backup.conf
+    owner: root
+    group: backup-d
+    mode: '0640'
+  notify: Reload systemd
 
 - name: Configure sudoers permissions for backup-d
   copy:
@@ -74,24 +90,35 @@
     ssh_key_bits: 2048
     ssh_key_file: .ssh/id_rsa
 
-- name: Deploy application heartbeat script
+- name: Deploy backup-d script
   template:
-    src: app-source.sh.j2
-    dest: /usr/local/bin/app-source.sh
-    owner: automation_bot
-    group: automation_bot
-    mode: '0755'
+    src: backup-d.j2
+    dest: /usr/local/bin/backup-d
+    owner: root
+    group: backup-d
+    mode: '0750'
 
-- name: Deploy systemd service for app-source
+- name: Deploy systemd service for backup-d
   template:
-    src: app-source.service.j2
-    dest: /etc/systemd/system/app-source.service
+    src: backup-d.service.j2
+    dest: /etc/systemd/system/backup-d.service
+    owner: root
+    group: root
     mode: '0644'
   notify: Reload systemd
 
-- name: Enable and start app-source service
+- name: Deploy systemd timer for backup-d
+  template:
+    src: backup-d.timer.j2
+    dest: /etc/systemd/system/backup-d.timer
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload systemd
+
+- name: Enable and start backup-d timer
   systemd:
-    name: app-source.service
+    name: backup-d.timer
     enabled: yes
     state: started
 

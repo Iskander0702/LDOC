@@ -1,0 +1,9 @@
+[Unit]
+Description=Backup daemon script (tar + zstd + rsync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/backup-d /etc/sources/backup.conf
+

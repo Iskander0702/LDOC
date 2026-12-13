@@ -1,8 +1,0 @@
-#!/bin/bash
-LOG_FILE="/var/lib/sources/logs/app.log"
-
-while true; do
-    TIMESTAMP=$(date -u --iso-8601=seconds)
-    echo "[$TIMESTAMP] App is running..." >> "$LOG_FILE"
-    sleep 60
-done
