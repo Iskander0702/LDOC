@@ -1,0 +1,42 @@
+---
+- name: Install ufw
+  apt:
+    name: ufw
+    state: present
+    update_cache: true
+
+- name: Set default incoming policy to deny
+  ufw:
+    direction: incoming
+    policy: deny
+
+- name: Set default outgoing policy to allow
+  ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Allow SSH from Mac to host
+  ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    src: "{{ mac_ssh_cidr }}"
+
+- name: Allow HTTP (port 80) only on source host
+  ufw:
+    rule: allow
+    port: "80"
+    proto: tcp
+  when: inventory_hostname in groups['source']
+
+- name: Allow SSH on backup host only from source host
+  ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    src: "{{ source_ip }}"
+  when: inventory_hostname in groups['backup']
+
+- name: Enable UFW
+  ufw:
+    state: enabled

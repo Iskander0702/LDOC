@@ -1,0 +1,27 @@
+---
+- name: Configure base users
+  hosts: all
+  become: true
+  roles:
+    - base_users
+
+- name: Configure firewall and network
+  hosts: all
+  become: true
+  roles:
+    - firewall_network
+
+- name: Configure backup source and scheduler
+  hosts: source
+  become: true
+  roles:
+    - backup_source
+
+- name: Run smoke tests across all hosts
+  hosts: all
+  become: true
+  tags:
+    - always
+    - smoke
+  roles:
+    - smoke_tests

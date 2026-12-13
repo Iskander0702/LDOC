@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+
+CONFIG_FILE="${1:-/etc/sources/backup.conf}"
+SSH_KEY="${SSH_KEY:-/home/automation_bot/.ssh/id_rsa}"
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "Config not found: $CONFIG_FILE" >&2
+  exit 1
+fi
+
+source "$CONFIG_FILE"
+
+mkdir -p "$STAGING_DIR" "$(dirname "$LOG_FILE")"
+
+TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+HOSTNAME_SHORT="$(hostname -s)"
+ARCHIVE_NAME="${HOSTNAME_SHORT}-backup-${TIMESTAMP}.tar.zst"
+ARCHIVE_PATH="${STAGING_DIR}/${ARCHIVE_NAME}"
+
+log() {
+  local level="$1"; shift
+  printf '[%s] [%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$level" "$*" | tee -a "$LOG_FILE"
+}
+
+log "INFO" "Starting backup run using config: $CONFIG_FILE"
+
+sudo /usr/bin/tar -cf - ${SOURCE_DIRS} | sudo /usr/bin/zstd -T0 -19 -q -o "$ARCHIVE_PATH"
+sudo chown "{{ backup_service_user }}:{{ backup_user }}" "$ARCHIVE_PATH"
+chmod 0640 "$ARCHIVE_PATH"
+log "INFO" "Created archive: $ARCHIVE_PATH ($(du -h "$ARCHIVE_PATH" | cut -f1))"
+
+sudo -u "{{ backup_user }}" rsync -az --remove-source-files \
+  -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
+  "$ARCHIVE_PATH" \
+  "${BACKUP_USER}@${BACKUP_HOST}:${REMOTE_DIR}/"
+log "INFO" "Transferred ${ARCHIVE_NAME} to ${BACKUP_USER}@${BACKUP_HOST}:${REMOTE_DIR}/"
+
+sudo -u "{{ backup_user }}" ssh -i "${SSH_KEY}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+  "${BACKUP_USER}@${BACKUP_HOST}" \
+  "find '${REMOTE_DIR}' -maxdepth 1 -type f -name '*-backup-*.tar.zst' -mtime +${RETENTION_DAYS} -delete"
+log "INFO" "Applied retention policy (${RETENTION_DAYS} days) on ${BACKUP_HOST}"

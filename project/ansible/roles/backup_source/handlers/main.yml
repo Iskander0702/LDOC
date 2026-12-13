@@ -1,0 +1,7 @@
+---
+- name: Reload systemd and enable timer
+  systemd:
+    name: backup-d.timer
+    state: restarted
+    enabled: true
+    daemon_reload: true

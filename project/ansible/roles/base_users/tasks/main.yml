@@ -1,0 +1,78 @@
+---
+- name: Install required packages
+  apt:
+    name:
+      - tar
+      - zstd
+      - rsync
+      - openssh-client
+      - acl
+    state: present
+    update_cache: true
+
+- name: Create system and service users
+  user:
+    name: "{{ item.name }}"
+    shell: "{{ item.shell | default('/bin/bash') }}"
+    system: "{{ item.system | default(false) }}"
+    create_home: "{{ item.create_home | default(true) }}"
+  loop:
+    - { name: "sysadmin", shell: "/bin/bash", system: false, create_home: true }
+    - { name: "backup-d", shell: "/usr/sbin/nologin", system: true, create_home: false }
+    - { name: "automation_bot", shell: "/bin/bash", system: false, create_home: true }
+    - { name: "auditor", shell: "/bin/bash", system: false, create_home: true }
+
+- name: Allow sysadmin passwordless sudo
+  copy:
+    dest: /etc/sudoers.d/90-sysadmin
+    content: "sysadmin ALL=(ALL) NOPASSWD:ALL\n"
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Allow backup-d to run tar and zstd via sudo
+  copy:
+    dest: /etc/sudoers.d/91-backup-d
+    content: "backup-d ALL=(root) NOPASSWD: /usr/bin/tar, /usr/bin/zstd\n"
+    mode: "0440"
+    validate: "visudo -cf %s"
+  when: inventory_hostname in groups['source']
+
+- name: Create directories on source host
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "/var/lib/sources/data", owner: "backup-d", group: "backup-d", mode: "0750" }
+    - { path: "/var/lib/sources/app", owner: "backup-d", group: "backup-d", mode: "0750" }
+    - { path: "/var/lib/sources/archives", owner: "backup-d", group: "automation_bot", mode: "0770" }
+    - { path: "/var/lib/sources/logs", owner: "backup-d", group: "auditor", mode: "0750" }
+    - { path: "/etc/sources", owner: "root", group: "backup-d", mode: "0750" }
+    - { path: "/home/automation_bot/.ssh", owner: "automation_bot", group: "automation_bot", mode: "0700" }
+  when: inventory_hostname in groups['source']
+
+- name: Create directories on backup host
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "/var/lib/backups/data", owner: "automation_bot", group: "automation_bot", mode: "0750" }
+    - { path: "/var/lib/backups/logs", owner: "automation_bot", group: "auditor", mode: "0750" }
+    - { path: "/etc/backups", owner: "root", group: "sysadmin", mode: "0750" }
+  when: inventory_hostname in groups['backup']
+
+- name: Allow auditor to read auth.log
+  acl:
+    path: "{{ item }}"
+    entity: auditor
+    etype: user
+    permissions: r
+    state: present
+  loop:
+    - /var/log/auth.log
+  failed_when: false

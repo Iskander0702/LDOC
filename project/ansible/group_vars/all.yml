@@ -1,0 +1,8 @@
+---
+mac_ssh_cidr: "0.0.0.0/0"
+source_ip: "192.168.252.4"
+backup_ip: "192.168.252.5"
+backup_user: "automation_bot"
+backup_service_user: "backup-d"
+remote_backup_dir: "/var/lib/backups/data"
+retention_days: 7

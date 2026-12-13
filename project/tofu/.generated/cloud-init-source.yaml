@@ -1,0 +1,11 @@
+#cloud-config
+users:
+  - name: sysadmin
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDh3ylpgz2KmLKcL2t8zM/7ndERn0xvh70VxsaYV5qlh ibrayeviskander@MacBook-Pro-Ibrayev.local
+package_update: true
+packages:
+  - python3
+  - openssh-server

@@ -1,3 +1,11 @@
 .DS_Store
 *.retry
 .ansible/
+.DS_Store
+.terraform/
+.tofu/
+*.tfstate
+*.tfstate.*
+*.pem
+id_rsa
+id_ed25519
