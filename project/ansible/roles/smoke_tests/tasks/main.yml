@@ -165,3 +165,49 @@
       args:
         executable: /bin/bash
       changed_when: false
+
+- name: Verify Backblaze B2 DR snapshots and replication health
+  when: "'backup' in group_names"
+  block:
+    - name: Check B2 restic env file exists
+      become: true
+      ansible.builtin.stat:
+        path: "{{ dr_b2_env_file | default('/etc/backups/restic-s3.env') }}"
+      register: b2_env_stat
+
+    - name: Verify backup-dr-sync.timer is enabled and active
+      ansible.builtin.systemd:
+        name: backup-dr-sync.timer
+      register: dr_timer_state
+      failed_when: false
+
+    - name: Assert backup-dr-sync.timer is enabled and active
+      ansible.builtin.assert:
+        that:
+          - dr_timer_state.status is defined
+          - dr_timer_state.status.UnitFileState == 'enabled'
+          - dr_timer_state.status.ActiveState == 'active'
+        fail_msg: "backup-dr-sync.timer is not enabled/active on backup host"
+
+    - name: Query snapshots in Backblaze B2 repository
+      become: true
+      ansible.builtin.shell: |
+        set -euo pipefail
+        set -a
+        source "{{ dr_b2_env_file | default('/etc/backups/restic-s3.env') }}"
+        set +a
+        export RESTIC_PASSWORD_FILE="{{ dr_b2_password_file | default('/etc/backups/restic-remote.password') }}"
+        restic -r "{{ dr_b2_repo | default('s3:https://s3.us-east-005.backblazeb2.com/ldoc--project/restic-dr') }}" snapshots --json
+      args:
+        executable: /bin/bash
+      register: b2_snapshots_raw
+      changed_when: false
+      no_log: true
+      when: b2_env_stat.stat.exists
+
+    - name: Assert Backblaze B2 repository is non-empty
+      ansible.builtin.assert:
+        that:
+          - b2_env_stat.stat.exists
+          - (b2_snapshots_raw.stdout | from_json | length) > 0
+        fail_msg: "No snapshots found in Backblaze B2 (or env file missing)"
