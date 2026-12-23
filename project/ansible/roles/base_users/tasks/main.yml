@@ -1,17 +1,15 @@
 ---
 - name: Install required packages
-  apt:
+  ansible.builtin.apt:
     name:
-      - tar
-      - zstd
-      - rsync
+      - restic
       - openssh-client
       - acl
     state: present
     update_cache: true
 
 - name: Create system and service users
-  user:
+  ansible.builtin.user:
     name: "{{ item.name }}"
     shell: "{{ item.shell | default('/bin/bash') }}"
     system: "{{ item.system | default(false) }}"
@@ -23,22 +21,14 @@
     - { name: "auditor", shell: "/bin/bash", system: false, create_home: true }
 
 - name: Allow sysadmin passwordless sudo
-  copy:
+  ansible.builtin.copy:
     dest: /etc/sudoers.d/90-sysadmin
     content: "sysadmin ALL=(ALL) NOPASSWD:ALL\n"
     mode: "0440"
     validate: "visudo -cf %s"
 
-- name: Allow backup-d to run tar and zstd via sudo
-  copy:
-    dest: /etc/sudoers.d/91-backup-d
-    content: "backup-d ALL=(root) NOPASSWD: /usr/bin/tar, /usr/bin/zstd\n"
-    mode: "0440"
-    validate: "visudo -cf %s"
-  when: inventory_hostname in groups['source']
-
 - name: Create directories on source host
-  file:
+  ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
     owner: "{{ item.owner }}"
@@ -53,8 +43,18 @@
     - { path: "/home/automation_bot/.ssh", owner: "automation_bot", group: "automation_bot", mode: "0700" }
   when: inventory_hostname in groups['source']
 
+- name: Create sample backup data file on source host
+  ansible.builtin.copy:
+    dest: /var/lib/sources/data/sample.txt
+    content: "Hello world!\n"
+    owner: backup-d
+    group: backup-d
+    mode: "0640"
+    force: false
+  when: inventory_hostname in groups['source']
+
 - name: Create directories on backup host
-  file:
+  ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
     owner: "{{ item.owner }}"
@@ -67,12 +67,10 @@
   when: inventory_hostname in groups['backup']
 
 - name: Allow auditor to read auth.log
-  acl:
-    path: "{{ item }}"
+  ansible.posix.acl:
+    path: /var/log/auth.log
     entity: auditor
     etype: user
     permissions: r
     state: present
-  loop:
-    - /var/log/auth.log
   failed_when: false

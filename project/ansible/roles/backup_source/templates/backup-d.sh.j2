@@ -2,41 +2,45 @@
 set -euo pipefail
 
 CONFIG_FILE="${1:-/etc/sources/backup.conf}"
-SSH_KEY="${SSH_KEY:-/home/automation_bot/.ssh/id_rsa}"
 
 if [[ ! -f "$CONFIG_FILE" ]]; then
-  echo "Config not found: $CONFIG_FILE" >&2
-  exit 1
+echo "Config not found: $CONFIG_FILE" >&2
+exit 1
 fi
 
+# shellcheck disable=SC1090
 source "$CONFIG_FILE"
 
-mkdir -p "$STAGING_DIR" "$(dirname "$LOG_FILE")"
+: "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is required}"
+: "${RESTIC_PASSWORD_FILE:?RESTIC_PASSWORD_FILE is required}"
+: "${SOURCE_DIRS:?SOURCE_DIRS is required}"
+: "${LOG_FILE:?LOG_FILE is required}"
+KEEP_DAILY="${KEEP_DAILY:-7}"
+KEEP_WEEKLY="${KEEP_WEEKLY:-4}"
 
-TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-HOSTNAME_SHORT="$(hostname -s)"
-ARCHIVE_NAME="${HOSTNAME_SHORT}-backup-${TIMESTAMP}.tar.zst"
-ARCHIVE_PATH="${STAGING_DIR}/${ARCHIVE_NAME}"
+export RESTIC_REPOSITORY
+export RESTIC_PASSWORD_FILE
+
+mkdir -p "$(dirname "$LOG_FILE")"
 
 log() {
-  local level="$1"; shift
-  printf '[%s] [%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$level" "$*" | tee -a "$LOG_FILE"
+local level="$1"; shift
+printf '[%s] [%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$level" "$*" | tee -a "$LOG_FILE"
 }
 
-log "INFO" "Starting backup run using config: $CONFIG_FILE"
+log "INFO" "Starting restic backup using config: $CONFIG_FILE"
 
-sudo /usr/bin/tar -cf - ${SOURCE_DIRS} | sudo /usr/bin/zstd -T0 -19 -q -o "$ARCHIVE_PATH"
-sudo chown "{{ backup_service_user }}:{{ backup_user }}" "$ARCHIVE_PATH"
-chmod 0640 "$ARCHIVE_PATH"
-log "INFO" "Created archive: $ARCHIVE_PATH ($(du -h "$ARCHIVE_PATH" | cut -f1))"
+if ! restic cat config >/dev/null 2>&1; then
+log "INFO" "Initializing restic repository: ${RESTIC_REPOSITORY}"
+restic init >> "$LOG_FILE" 2>&1
+fi
 
-sudo -u "{{ backup_user }}" rsync -az --remove-source-files \
-  -e "ssh -i ${SSH_KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
-  "$ARCHIVE_PATH" \
-  "${BACKUP_USER}@${BACKUP_HOST}:${REMOTE_DIR}/"
-log "INFO" "Transferred ${ARCHIVE_NAME} to ${BACKUP_USER}@${BACKUP_HOST}:${REMOTE_DIR}/"
+# shellcheck disable=SC2086
+restic backup ${SOURCE_DIRS} --tag "automated" >> "$LOG_FILE" 2>&1
+log "INFO" "Created snapshot for ${SOURCE_DIRS}"
 
-sudo -u "{{ backup_user }}" ssh -i "${SSH_KEY}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-  "${BACKUP_USER}@${BACKUP_HOST}" \
-  "find '${REMOTE_DIR}' -maxdepth 1 -type f -name '*-backup-*.tar.zst' -mtime +${RETENTION_DAYS} -delete"
-log "INFO" "Applied retention policy (${RETENTION_DAYS} days) on ${BACKUP_HOST}"
+restic forget \
+--keep-daily "${KEEP_DAILY}" \
+--keep-weekly "${KEEP_WEEKLY}" \
+--prune >> "$LOG_FILE" 2>&1
+log "INFO" "Applied retention policy (keep-daily=${KEEP_DAILY}, keep-weekly=${KEEP_WEEKLY})"

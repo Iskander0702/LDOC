@@ -17,6 +17,13 @@
   roles:
     - backup_source
 
+- name: Configure backup DR replication
+  hosts: backup
+  become: true
+  roles:
+    - role: backup_dr
+      when: (vault_restic_remote_repo | default('') | length) > 0
+
 - name: Run smoke tests across all hosts
   hosts: all
   become: true

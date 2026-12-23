@@ -1,8 +1,13 @@
 ---
 mac_ssh_cidr: "0.0.0.0/0"
-source_ip: "192.168.252.4"
-backup_ip: "192.168.252.5"
+source_ip: "192.168.252.16"
+backup_ip: "192.168.252.17"
 backup_user: "automation_bot"
 backup_service_user: "backup-d"
 remote_backup_dir: "/var/lib/backups/data"
 retention_days: 7
+
+restic_repo_dir: "/var/lib/backups/data/restic-repo"
+restic_password: "1234"
+restic_keep_daily: 7
+restic_keep_weekly: 4

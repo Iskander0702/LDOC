@@ -1,0 +1,35 @@
+---
+- name: Verify local restic backup on source
+  hosts: source
+  become: true
+  tasks:
+    - name: Check local sample.txt exists
+      ansible.builtin.stat:
+        path: /var/lib/sources/data/sample.txt
+      register: sample_stat
+
+    - name: Verify local snapshot integrity and sample.txt content
+      ansible.builtin.shell: |
+        set -euo pipefail
+        set -a && . /etc/sources/backup.conf && set +a
+        restic -r "$RESTIC_REPOSITORY" --password-file "$RESTIC_PASSWORD_FILE" snapshots --latest 3
+        restic -r "$RESTIC_REPOSITORY" --password-file "$RESTIC_PASSWORD_FILE" check --read-data-subset=5%
+        content="$(restic -r "$RESTIC_REPOSITORY" --password-file "$RESTIC_PASSWORD_FILE" dump latest /var/lib/sources/data/sample.txt)"
+        echo "$content" | grep -qx "Hello world!"
+      changed_when: false
+      when: sample_stat.stat.exists
+
+- name: Verify cloud DR repository on backup host
+  hosts: backup
+  become: true
+  tasks:
+    - name: Verify cloud snapshot integrity and sample.txt content
+      ansible.builtin.shell: |
+        set -euo pipefail
+        set -a && . /etc/backups/restic-s3.env && set +a
+        restic -r "{{ vault_restic_remote_repo }}" --password-file /etc/backups/restic-remote.password snapshots --latest 3
+        restic -r "{{ vault_restic_remote_repo }}" --password-file /etc/backups/restic-remote.password check --read-data-subset=5%
+        content="$(restic -r "{{ vault_restic_remote_repo }}" --password-file /etc/backups/restic-remote.password dump latest /var/lib/sources/data/sample.txt)"
+        echo "$content" | grep -qx "Hello world!"
+      changed_when: false
+      when: vault_restic_remote_repo | length > 0

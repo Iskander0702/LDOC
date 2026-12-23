@@ -1,0 +1,8 @@
+mac_ssh_cidr: "0.0.0.0/0"
+source_ip: "{{ hostvars[groups['source'][0]].ansible_host }}"
+backup_ip: "{{ hostvars[groups['backup'][0]].ansible_host }}"
+backup_user: "automation_bot"
+remote_backup_dir: "/var/lib/backups/data"
+retention_days: 14
+restic_keep_daily: 7
+restic_keep_weekly: 4

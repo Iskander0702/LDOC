@@ -1,26 +1,99 @@
 ---
+- name: Set backup target fact
+  set_fact:
+    backup_target: "{{ hostvars[groups['backup'][0]].ansible_host | default(backup_ip | default(groups['backup'][0])) }}"
+
 - name: Add automation_bot to backup-d group
   user:
-    name: automation_bot
+    name: "{{ backup_user }}"
     groups: backup-d
     append: true
 
+- name: Ensure /home/{{ backup_user }}/.ssh directory exists
+  file:
+    path: "/home/{{ backup_user }}/.ssh"
+    state: directory
+    owner: "{{ backup_user }}"
+    group: "{{ backup_user }}"
+    mode: "0700"
+
 - name: Generate SSH keypair for automation_bot on source host
   openssh_keypair:
-    path: /home/automation_bot/.ssh/id_rsa
+    path: "/home/{{ backup_user }}/.ssh/id_rsa"
     type: rsa
     size: 4096
-    owner: automation_bot
-    group: automation_bot
+    owner: "{{ backup_user }}"
+    group: "{{ backup_user }}"
     mode: "0600"
   register: bot_ssh_key
 
 - name: Authorize automation_bot public key on backup host
   authorized_key:
-    user: automation_bot
+    user: "{{ backup_user }}"
     state: present
     key: "{{ bot_ssh_key.public_key }}"
   delegate_to: "{{ groups['backup'][0] }}"
+
+- name: Ensure /root/.ssh directory exists
+  file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Remove stale SSH host key for backup host from root known_hosts
+  known_hosts:
+    path: /root/.ssh/known_hosts
+    name: "{{ backup_target }}"
+    state: absent
+  when: reset_backup_host_key | default(false) | bool
+
+- name: Remove stale SSH host key for backup host from automation_bot known_hosts
+  known_hosts:
+    path: "/home/{{ backup_user }}/.ssh/known_hosts"
+    name: "{{ backup_target }}"
+    state: absent
+  become: true
+  become_user: "{{ backup_user }}"
+  when: reset_backup_host_key | default(false) | bool
+
+- name: Configure SSH client for root to use automation_bot key over SFTP
+  copy:
+    dest: /root/.ssh/config
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      Host {{ backup_target }}
+        User {{ backup_user }}
+        IdentityFile /home/{{ backup_user }}/.ssh/id_rsa
+        IdentitiesOnly yes
+        BatchMode yes
+        StrictHostKeyChecking accept-new
+
+- name: Remove legacy restic-sftp-ssh wrapper if present
+  file:
+    path: /usr/local/bin/restic-sftp-ssh
+    state: absent
+
+- name: Ensure /etc/sources directory exists
+  file:
+    path: /etc/sources
+    state: directory
+    owner: root
+    group: backup-d
+    mode: "0750"
+
+- name: Ensure restic password file exists
+  copy:
+    dest: /etc/sources/restic.password
+    content: "{{ restic_password }}\n"
+    owner: root
+    group: backup-d
+    mode: "0600"
+    force: false
+  no_log: true
 
 - name: Deploy backup.conf
   template:

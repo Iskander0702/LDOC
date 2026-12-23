@@ -1,7 +1,14 @@
+{% set backup_target = hostvars[groups['backup'][0]].ansible_host | default(backup_ip | default(groups['backup'][0])) %}
 SOURCE_DIRS="/var/lib/sources/data"
 STAGING_DIR="/var/lib/sources/archives"
 BACKUP_USER="{{ backup_user }}"
-BACKUP_HOST="{{ backup_ip }}"
+BACKUP_HOST="{{ backup_target }}"
 REMOTE_DIR="{{ remote_backup_dir }}"
 RETENTION_DAYS={{ retention_days }}
 LOG_FILE="/var/lib/sources/logs/app.log"
+
+RESTIC_REPOSITORY="sftp:{{ backup_user }}@{{ backup_target }}:{{ restic_repo_dir }}"
+RESTIC_PASSWORD_FILE="/etc/sources/restic.password"
+SSH_KEY="/home/{{ backup_user }}/.ssh/id_rsa"
+KEEP_DAILY={{ restic_keep_daily }}
+KEEP_WEEKLY={{ restic_keep_weekly }}

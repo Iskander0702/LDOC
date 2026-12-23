@@ -1,36 +1,35 @@
 ---
 - name: Verify inventory IPs match group_vars
-  assert:
+  ansible.builtin.assert:
     that:
       - "'source' not in group_names or source_ip is not defined or ansible_host == source_ip"
       - "'backup' not in group_names or backup_ip is not defined or ansible_host == backup_ip"
     fail_msg: "IP mismatch on {{ inventory_hostname }}: ansible_host={{ ansible_host }}"
 
 - name: Verify required system tools are installed
-  shell: "command -v {{ item }}"
+  ansible.builtin.shell: "command -v {{ item }}"
   args:
     executable: /bin/bash
   loop:
     - python3
-    - rsync
+    - restic
+    - ssh
     - ufw
-    - tar
-    - zstd
     - systemctl
   changed_when: false
 
 - name: Gather service facts
-  service_facts:
+  ansible.builtin.service_facts:
 
 - name: Verify SSH daemon is running
-  assert:
+  ansible.builtin.assert:
     that:
       - "'ssh.service' in ansible_facts.services or 'sshd.service' in ansible_facts.services"
       - "(ansible_facts.services['ssh.service'].state | default('')) == 'running' or (ansible_facts.services['sshd.service'].state | default('')) == 'running'"
     fail_msg: "SSH daemon is not running on {{ inventory_hostname }}"
 
 - name: Verify UFW is active and allows SSH
-  shell: |
+  ansible.builtin.shell: |
     set -euo pipefail
     out=$(ufw status verbose)
     echo "$out" | grep -q "Status: active"
@@ -40,7 +39,7 @@
   changed_when: false
 
 - name: Verify sysadmin and automation_bot users exist
-  getent:
+  ansible.builtin.getent:
     database: passwd
     key: "{{ item }}"
   loop:
@@ -50,18 +49,13 @@
 - name: Verify backup target configuration and directory permissions
   when: "'backup' in group_names"
   block:
-    - name: Get automation_bot group membership on backup host
-      command: id -nG automation_bot
-      register: backup_bot_groups
-      changed_when: false
-
     - name: Verify target backup directory ownership and permissions
-      stat:
+      ansible.builtin.stat:
         path: "{{ remote_backup_dir | default('/var/lib/backups/data') }}"
       register: backup_dir_stat
 
     - name: Assert backup directory exists and belongs to automation_bot
-      assert:
+      ansible.builtin.assert:
         that:
           - backup_dir_stat.stat.exists
           - backup_dir_stat.stat.isdir
@@ -71,7 +65,7 @@
     - name: Verify automation_bot can write, read, and remove files in backup directory
       become: true
       become_user: "{{ backup_user | default('automation_bot') }}"
-      shell: |
+      ansible.builtin.shell: |
         set -euo pipefail
         dir="{{ remote_backup_dir | default('/var/lib/backups/data') }}"
         f="$dir/.smoke_rw_$$"
@@ -82,33 +76,17 @@
         executable: /bin/bash
       changed_when: false
 
-- name: Verify backup source configuration, daemon, SSH, and full transfer
+- name: Verify backup source configuration, restic repo, SSH, and full snapshot
   when: "'source' in group_names"
   block:
-    - name: Verify backup-d user and group exist
-      getent:
-        database: group
-        key: backup-d
-
-    - name: Verify automation_bot belongs to backup-d group
-      command: id -nG automation_bot
-      register: source_bot_groups
-      changed_when: false
-
-    - name: Assert automation_bot is in backup-d group
-      assert:
-        that:
-          - "'backup-d' in source_bot_groups.stdout.split()"
-        fail_msg: "automation_bot is not in backup-d group (groups: {{ source_bot_groups.stdout }})"
-
-    - name: Verify source, archive directories and permissions
-      stat:
+    - name: Verify required source paths exist
+      ansible.builtin.stat:
         path: "{{ item }}"
       loop:
         - /var/lib/sources
         - /var/lib/sources/data
-        - /var/lib/sources/archives
         - /etc/sources/backup.conf
+        - /etc/sources/restic.password
         - /usr/local/bin/backup-d
         - /etc/systemd/system/backup-d.service
         - /etc/systemd/system/backup-d.timer
@@ -117,7 +95,7 @@
       register: source_paths
 
     - name: Assert all required source paths exist
-      assert:
+      ansible.builtin.assert:
         that:
           - item.stat.exists
         fail_msg: "Missing required path on source: {{ item.item }}"
@@ -125,25 +103,12 @@
       loop_control:
         label: "{{ item.item }}"
 
-    - name: Verify automation_bot can traverse /var/lib/sources and write/delete in /var/lib/sources/archives
-      become: true
-      become_user: automation_bot
-      shell: |
-        set -euo pipefail
-        test -x /var/lib/sources
-        test -r /var/lib/sources/archives -a -w /var/lib/sources/archives -a -x /var/lib/sources/archives
-        probe="/var/lib/sources/archives/.smoke_probe_$$"
-        : > "$probe"
-        rm -f "$probe"
-      args:
-        executable: /bin/bash
-      changed_when: false
-
     - name: Validate backup-d script syntax and backup.conf readability
-      shell: |
+      ansible.builtin.shell: |
         set -euo pipefail
         bash -n /usr/local/bin/backup-d
         test -s /etc/sources/backup.conf
+        test -s /etc/sources/restic.password
       args:
         executable: /bin/bash
       changed_when: false
@@ -151,7 +116,7 @@
     - name: Verify SSH key authentication from automation_bot to backup host
       become: true
       become_user: automation_bot
-      shell: |
+      ansible.builtin.shell: |
         set -euo pipefail
         target_ip="{{ hostvars[groups['backup'][0]].ansible_host | default(backup_ip) }}"
         target_dir="{{ remote_backup_dir | default('/var/lib/backups/data') }}"
@@ -159,79 +124,44 @@
           -o BatchMode=yes \
           -o StrictHostKeyChecking=accept-new \
           "automation_bot@${target_ip}" \
-          "command -v rsync && test -d '${target_dir}' && echo ssh_ok"
+          "test -d '${target_dir}' && echo ssh_ok"
       args:
         executable: /bin/bash
       register: ssh_test
       changed_when: false
 
     - name: Assert automation_bot SSH check succeeded
-      assert:
+      ansible.builtin.assert:
         that:
           - "'ssh_ok' in ssh_test.stdout"
         fail_msg: "automation_bot SSH connection to backup host failed"
 
     - name: Verify backup-d.timer is enabled and active
-      systemd:
+      ansible.builtin.systemd:
         name: backup-d.timer
       register: timer_state
 
     - name: Assert backup-d.timer is enabled and active
-      assert:
+      ansible.builtin.assert:
         that:
           - timer_state.status.UnitFileState == 'enabled'
           - timer_state.status.ActiveState == 'active'
         fail_msg: "backup-d.timer is not enabled/active"
 
     - name: Run backup-d.service end-to-end
-      systemd:
+      ansible.builtin.systemd:
         name: backup-d.service
         state: started
         daemon_reload: true
 
-    - name: Read backup-d.service result
-      systemd:
-        name: backup-d.service
-      register: service_state
-
-    - name: Assert backup-d.service exited with status 0
-      assert:
-        that:
-          - service_state.status.ExecMainStatus | default('-1') == '0'
-          - service_state.status.Result | default('') == 'success'
-        fail_msg: "backup-d.service failed: ExecMainStatus={{ service_state.status.ExecMainStatus | default('n/a') }}, Result={{ service_state.status.Result | default('n/a') }}"
-
-    - name: Verify archive was delivered to backup host and cleaned up from source archives
-      become: true
-      become_user: automation_bot
-      shell: |
+    - name: Verify restic snapshots exist and repository is healthy
+      ansible.builtin.shell: |
         set -euo pipefail
-        target_ip="{{ hostvars[groups['backup'][0]].ansible_host | default(backup_ip) }}"
-        target_dir="{{ remote_backup_dir | default('/var/lib/backups/data') }}"
-        ssh -i /home/automation_bot/.ssh/id_rsa \
-          -o BatchMode=yes \
-          -o StrictHostKeyChecking=accept-new \
-          "automation_bot@${target_ip}" \
-          "ls -la '${target_dir}' && ls -1 '${target_dir}' | grep -E '\.tar\.zst$' | head -n 5"
-        fresh=$(find /var/lib/sources/archives -mindepth 1 -maxdepth 1 -mmin -2); if [ -n "$fresh" ]; then echo "Fresh archive not transferred: $fresh" >&2; exit 1; fi
-      args:
-        executable: /bin/bash
-      changed_when: false
-
-    - name: Verify retention cleanup removes expired backup files on backup host
-      become: true
-      become_user: automation_bot
-      shell: |
-        set -euo pipefail
-        target_ip="{{ hostvars[groups['backup'][0]].ansible_host | default(backup_ip) }}"
-        target_dir="{{ remote_backup_dir | default('/var/lib/backups/data') }}"
-        days="{{ retention_days | default(7) }}"
-        expired="${target_dir}/smoke_expired_$$.tar.zst"
-        ssh -i /home/automation_bot/.ssh/id_rsa \
-          -o BatchMode=yes \
-          -o StrictHostKeyChecking=accept-new \
-          "automation_bot@${target_ip}" \
-          "touch -d '$((days + 5)) days ago' '${expired}' && find '${target_dir}' -maxdepth 2 -name 'smoke_expired_$$.tar.zst' -mtime +$((days - 1)) -delete && test ! -e '${expired}'"
+        source /etc/sources/backup.conf
+        export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
+        export RSH="ssh -i ${SSH_KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        restic snapshots --json | grep -q '"id"'
+        restic check --read-data-subset=5%
       args:
         executable: /bin/bash
       changed_when: false

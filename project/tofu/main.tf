@@ -146,5 +146,27 @@ resource "local_file" "ansible_group_vars" {
     backup_service_user: "backup-d"
     remote_backup_dir: "/var/lib/backups/data"
     retention_days: 7
+
+    restic_repo_dir: "/var/lib/backups/data/restic-repo"
+    restic_password: "${var.restic_password}"
+    restic_keep_daily: ${var.restic_keep_daily}
+    restic_keep_weekly: ${var.restic_keep_weekly}
   EOT
+}
+
+variable "restic_password" {
+  description = "Password for restic repository"
+  type        = string
+  sensitive   = true
+  default     = "1234"
+}
+
+variable "restic_keep_daily" {
+  type    = number
+  default = 7
+}
+
+variable "restic_keep_weekly" {
+  type    = number
+  default = 4
 }
